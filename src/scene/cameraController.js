@@ -3,15 +3,16 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CAMERA_PRESETS } from '../redesignData.js';
 
 /**
- * Unified Camera Controller tailored to Qazbek's Coffee (4.2m x 8.8m):
+ * Lightweight Camera Controller with On-Demand Render Wakeup:
  * - Smooth OrbitControls with damping
- * - Cubic-eased transitions across 5 zone presets + clickable item focus
+ * - Animated transitions across 5 zone presets + clickable item focus
  * - First-Person Walk Mode (WASD / Arrow keys + drag-to-look + interior collision bounds)
+ * - Calls onActivity() whenever movement starts so main loop sleeps at 0% CPU/GPU when idle!
  */
-export function createCameraController(camera, domElement, ceilingGroup, onModeChange) {
+export function createCameraController(camera, domElement, ceilingGroup, onModeChange, onActivity) {
   const controls = new OrbitControls(camera, domElement);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.065;
+  controls.dampingFactor = 0.08;
   controls.rotateSpeed = 0.72;
   controls.zoomSpeed = 0.9;
   controls.panSpeed = 0.75;
@@ -32,6 +33,13 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
   let walkBobTime = 0;
   const eyeHeight = 1.58;
 
+  const prevPos = new THREE.Vector3();
+  const prevQuat = new THREE.Quaternion();
+
+  const wake = () => {
+    if (onActivity) onActivity();
+  };
+
   const setPresetImmediate = (presetKey) => {
     const p = CAMERA_PRESETS[presetKey];
     if (!p) return;
@@ -39,9 +47,10 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
     camera.position.set(...p.position);
     controls.target.set(...p.target);
     controls.update();
+    wake();
   };
 
-  const flyTo = (posArr, targetArr, presetKey = null, duration = 0.9) => {
+  const flyTo = (posArr, targetArr, presetKey = null, duration = 0.85) => {
     if (walkMode) {
       setWalkMode(false);
     }
@@ -54,12 +63,13 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
       elapsed: 0,
       duration,
     };
+    wake();
   };
 
   const goToPreset = (presetKey) => {
     const p = CAMERA_PRESETS[presetKey];
     if (!p) return;
-    flyTo(p.position, p.target, presetKey, 0.9);
+    flyTo(p.position, p.target, presetKey, 0.85);
   };
 
   const setWalkMode = (enabled) => {
@@ -87,6 +97,7 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
       controls.update();
     }
 
+    wake();
     if (onModeChange) onModeChange(walkMode);
   };
 
@@ -97,6 +108,7 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
         keys.add(code);
         e.preventDefault();
+        wake();
       } else if (code === 'Escape') {
         setWalkMode(false);
       }
@@ -112,6 +124,7 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
     isDraggingWalk = true;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
+    wake();
   };
 
   const onPointerMove = (e) => {
@@ -123,6 +136,7 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
 
     yaw -= dx * 0.0042;
     pitch = THREE.MathUtils.clamp(pitch - dy * 0.0038, -1.05, 0.95);
+    wake();
   };
 
   const onPointerUp = () => {
@@ -135,11 +149,24 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
 
+  let isUpdating = false;
+
   controls.addEventListener('start', () => {
     anim = null;
+    wake();
+  });
+  controls.addEventListener('change', () => {
+    if (!isUpdating) wake();
   });
 
+  /**
+   * Updates camera and returns true if another animation frame is still needed.
+   */
   const update = (dt) => {
+    prevPos.copy(camera.position);
+    prevQuat.copy(camera.quaternion);
+    let stillActive = false;
+
     if (walkMode) {
       const euler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
       camera.quaternion.setFromEuler(euler);
@@ -152,6 +179,7 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
 
       if (moveZ !== 0 || moveX !== 0) {
+        stillActive = true;
         const speed = 2.15 * dt;
         const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
         const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
@@ -161,11 +189,9 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
           .addScaledVector(forward, moveZ * speed)
           .addScaledVector(right, moveX * speed);
 
-        // Collision clamping for 4.2m x 8.8m interior + sidewalk
         nextPos.x = THREE.MathUtils.clamp(nextPos.x, -1.78, 1.55);
         nextPos.z = THREE.MathUtils.clamp(nextPos.z, -3.25, 8.2);
 
-        // Allow passing through left entrance door (X < -0.82), block panoramic glass
         if (camera.position.z <= 4.4 && nextPos.z > 4.05 && nextPos.x > -0.82) {
           nextPos.z = 4.05;
         }
@@ -173,7 +199,6 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
           nextPos.z = 4.75;
         }
 
-        // Prevent walking into the U-shaped bar island (X > -0.68, Z between -1.25 and +2.25)
         if (nextPos.x > -0.7 && nextPos.z > -1.35 && nextPos.z < 2.28) {
           if (camera.position.x <= -0.7) {
             nextPos.x = -0.7;
@@ -190,24 +215,35 @@ export function createCameraController(camera, domElement, ceilingGroup, onModeC
         walkBobTime += dt * 9.5;
         camera.position.y = eyeHeight + Math.sin(walkBobTime) * 0.02;
       } else {
-        camera.position.y = THREE.MathUtils.lerp(camera.position.y, eyeHeight, Math.min(1, dt * 8));
+        const dy = Math.abs(camera.position.y - eyeHeight);
+        if (dy > 0.001) {
+          camera.position.y = THREE.MathUtils.lerp(camera.position.y, eyeHeight, Math.min(1, dt * 8));
+          stillActive = true;
+        }
       }
+      if (isDraggingWalk) stillActive = true;
     } else {
       if (anim) {
+        stillActive = true;
         anim.elapsed += dt;
-        const t = Math.min(1, anim.elapsed / anim.duration);
+        const t = THREE.MathUtils.clamp(anim.elapsed / anim.duration, 0, 1);
         const ease = 1 - Math.pow(1 - t, 3);
         camera.position.lerpVectors(anim.startPos, anim.endPos, ease);
         controls.target.lerpVectors(anim.startTarget, anim.endTarget, ease);
         if (t >= 1) anim = null;
       }
+      isUpdating = true;
       controls.update();
+      isUpdating = false;
     }
 
-    // Auto-hide ceiling & hanging pendants when camera rises above ceiling for Top-Down Plan View
     if (ceilingGroup) {
       ceilingGroup.visible = camera.position.y < 3.25;
     }
+
+    const posDelta = prevPos.distanceToSquared(camera.position);
+    const quatDelta = 1 - Math.abs(prevQuat.dot(camera.quaternion));
+    return stillActive || posDelta > 1e-6 || quatDelta > 1e-6;
   };
 
   setPresetImmediate('barWindow');

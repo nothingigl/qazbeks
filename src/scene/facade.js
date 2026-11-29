@@ -154,33 +154,38 @@ export function buildFacade(scene, mats) {
     garlandGroup.add(sideCable);
   });
 
-  const bulbGeo = new THREE.SphereGeometry(0.024, 12, 10);
-  const socketGeo = new THREE.CylinderGeometry(0.011, 0.013, 0.028, 10);
+  const bulbGeo = new THREE.SphereGeometry(0.024, 8, 6);
+  const socketGeo = new THREE.CylinderGeometry(0.011, 0.013, 0.028, 6);
+  const garlandSprites = [];
 
-  const addGarlandBulb = (x, y) => {
+  const addGarlandBulb = (x, y, withGlow = false) => {
     const socket = new THREE.Mesh(socketGeo, cableMat);
     socket.position.set(x, y + 0.022, garlandZ);
     garlandGroup.add(socket);
     const bulb = new THREE.Mesh(bulbGeo, mats.bulbWarm);
     bulb.position.set(x, y - 0.006, garlandZ);
     garlandGroup.add(bulb);
+    if (withGlow) {
+      const sp = new THREE.Sprite(mats.glowWarmSprite);
+      sp.position.set(x, y - 0.006, garlandZ + 0.02);
+      sp.scale.set(0.28, 0.28, 1);
+      garlandGroup.add(sp);
+      garlandSprites.push(sp);
+    }
   };
 
   for (let i = 0; i <= 10; i++) {
     const t = i / 10;
     const bx = leftX + t * (rightX - leftX);
     const sag = Math.sin(t * Math.PI) * 0.035;
-    addGarlandBulb(bx, topY - 0.045 - sag);
+    addGarlandBulb(bx, topY - 0.045 - sag, i % 2 === 0);
   }
   for (let i = 1; i <= 5; i++) {
     const by = topY - 0.1 - (i / 5) * (topY - botY - 0.1);
-    addGarlandBulb(leftX + 0.035, by);
-    addGarlandBulb(rightX - 0.035, by);
+    addGarlandBulb(leftX + 0.035, by, i % 2 === 1);
+    addGarlandBulb(rightX - 0.035, by, i % 2 === 1);
   }
 
-  const garlandGlowLight = new THREE.PointLight('#ffbd6b', 0, 5.5, 1.8);
-  garlandGlowLight.position.set(0.64, 1.78, Z + 0.45);
-  garlandGroup.add(garlandGlowLight);
   afterFacadeGroup.add(garlandGroup);
 
   // 2. Wooden Chalkboard A-Frame Stand («Qazbek's Coffee») moved outside to the sidewalk!
@@ -226,13 +231,14 @@ export function buildFacade(scene, mats) {
   return {
     group,
     lightboxFaceMat,
-    garlandGlowLight,
     updateMode(isAfter) {
       afterFacadeGroup.visible = isAfter;
     },
     updateTime(isEvening, isAfter) {
-      lightboxFaceMat.emissiveIntensity = isEvening ? 1.55 : 0.45;
-      garlandGlowLight.intensity = isEvening && isAfter ? 2.4 : 0;
+      lightboxFaceMat.emissiveIntensity = isEvening ? 1.25 : 0.45;
+      garlandSprites.forEach((sp) => {
+        sp.visible = isEvening && isAfter;
+      });
     },
   };
 }

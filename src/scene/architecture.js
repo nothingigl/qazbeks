@@ -224,7 +224,7 @@ export function buildArchitecture(scene, mats) {
         const bh = 0.15 + ((b * 3 + s) % 3) * 0.06;
         const item = new THREE.Mesh(
           new THREE.BoxGeometry(bw, bh, 0.2),
-          new THREE.MeshStandardMaterial({ color: (b + s) % 2 === 0 ? '#696662' : '#857f78', roughness: 0.85 })
+          (b + s) % 2 === 0 ? mats.neighborItemA : mats.neighborItemB
         );
         item.position.set(-0.5 + b * 0.25, sy + bh / 2 + 0.015, 0);
         rack.add(item);
@@ -235,9 +235,13 @@ export function buildArchitecture(scene, mats) {
     neighborGroup.add(rack);
   });
 
-  const neighborLight = new THREE.PointLight('#eef2f8', 2.0, 7.5, 1.6);
-  neighborLight.position.set(-3.75, 2.75, -1.75);
-  neighborGroup.add(neighborLight);
+  // Emissive neighbor shop ceiling light strip (0 extra dynamic PointLights!)
+  const shopStrip = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.03, 2.2),
+    new THREE.MeshBasicMaterial({ color: '#f3f6ff' })
+  );
+  shopStrip.position.set(-3.9, H - 0.04, -1.75);
+  ceilingGroup.add(shopStrip);
   group.add(neighborGroup);
 
   // 8. EXTERIOR SIDEWALK, NEIGHBOR STOREFRONTS & CORRUGATED AWNING OVERHANG (Photo 1!)
@@ -292,7 +296,6 @@ export function buildArchitecture(scene, mats) {
   return {
     group,
     ceilingGroup,
-    neighborLight,
     updateMode(isAfter) {
       corridorWalls.forEach((m) => {
         m.material = isAfter ? mats.wallMilkBeige : mats.wallBeforeCorridor;

@@ -1,10 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import { REDESIGN_ITEMS } from './redesignData.js';
 import { createMaterials } from './scene/materials.js';
@@ -19,60 +15,54 @@ import { createCameraController } from './scene/cameraController.js';
 import { createInteractionSystem } from './scene/interaction.js';
 import { initUI } from './ui.js';
 
+/**
+ * Lightweight 100% Static Client-Side 3D Visualizer (Zero Backend / Zero DB):
+ * - Direct WebGLRenderer (no heavy multi-pass EffectComposer / UnrealBloomPass VRAM buffers)
+ * - Smart On-Demand Render Loop (0% CPU/GPU usage when idle, smooth 60fps while interacting!)
+ * - Capped pixelRatio <= 1.25 & static 1024x1024 shadow map for 8GB RAM laptops & mobile devices
+ */
 function bootstrap() {
   const viewport = document.getElementById('viewport');
   const canvas = document.getElementById('scene-canvas');
   const hotspotsLayer = document.getElementById('hotspots-layer');
   const loadingOverlay = document.getElementById('loading-overlay');
 
-  // ==================== APPLICATION STATE ====================
   const state = {
     isAfter: true,
     isEvening: false,
     accentHex: '#4F5D48',
-    archMode: 'open', // 'open' | 'curtain'
+    archMode: 'open',
     selectedItemId: null,
   };
 
-  // ==================== THREE.JS RENDERER & PBR ENVIRONMENT ====================
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    powerPreference: 'high-performance',
+    powerPreference: 'default',
+    stencil: false,
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
   renderer.setSize(viewport.clientWidth, viewport.clientHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 0.96;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
 
-  // RoomEnvironment PMREM for realistic chrome, stainless steel, glass, and marble clearcoat reflections
+  // Generate compact RoomEnvironment once and immediately dispose temporary PMREM resources!
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
-  scene.environmentIntensity = 0.55;
+  const envScene = new RoomEnvironment();
+  const envTarget = pmrem.fromScene(envScene, 0.04);
+  scene.environment = envTarget.texture;
+  scene.environmentIntensity = 0.34;
+  envScene.dispose();
+  pmrem.dispose();
 
-  const camera = new THREE.PerspectiveCamera(50, viewport.clientWidth / viewport.clientHeight, 0.08, 70);
-
-  // ==================== POSTPROCESSING (SUBTLE BLOOM FOR NEON & LEDS) ====================
-  const composer = new EffectComposer(renderer);
-  const renderPass = new RenderPass(scene, camera);
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(viewport.clientWidth, viewport.clientHeight),
-    0.22, // subtle tasteful bloom strength
-    0.55, // soft radius
-    0.92  // high luminance threshold so only neon/LED/bulbs bloom
-  );
-  const outputPass = new OutputPass();
-  composer.addPass(renderPass);
-  composer.addPass(bloomPass);
-  composer.addPass(outputPass);
+  const camera = new THREE.PerspectiveCamera(50, viewport.clientWidth / viewport.clientHeight, 0.08, 60);
 
   // ==================== BUILD ALL 5 ZONES & LIGHTING ====================
   const mats = createMaterials();
@@ -84,12 +74,31 @@ function bootstrap() {
   const loungeZone = buildLoungeZone(scene, mats);
   const lighting = buildLighting(scene, mats, architecture.ceilingGroup);
 
-  // ==================== CAMERA & INTERACTION ====================
+  // ==================== ON-DEMAND RENDER SCHEDULER ====================
+  let rafId = null;
+  let lastTime = performance.now();
+  let idleFramesLeft = 0;
+
+  const requestRender = (extraFrames = 6) => {
+    idleFramesLeft = Math.max(idleFramesLeft, extraFrames);
+    if (rafId === null) {
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(renderLoop);
+    }
+  };
+
   let ui = null;
 
-  const cameraCtrl = createCameraController(camera, canvas, architecture.ceilingGroup, (walkEnabled) => {
-    if (ui) ui.setWalkModeUI(walkEnabled);
-  });
+  const cameraCtrl = createCameraController(
+    camera,
+    canvas,
+    architecture.ceilingGroup,
+    (walkEnabled) => {
+      if (ui) ui.setWalkModeUI(walkEnabled);
+      requestRender(8);
+    },
+    () => requestRender(6)
+  );
 
   const handleSelectItem = (itemId, flyCamera = false) => {
     state.selectedItemId = itemId;
@@ -99,14 +108,14 @@ function bootstrap() {
     if (flyCamera) {
       const item = REDESIGN_ITEMS.find((i) => i.id === itemId);
       if (item && item.cameraPos && item.cameraTarget) {
-        cameraCtrl.flyTo(item.cameraPos, item.cameraTarget, null, 0.9);
+        cameraCtrl.flyTo(item.cameraPos, item.cameraTarget, null, 0.85);
       }
     }
+    requestRender(4);
   };
 
   const interaction = createInteractionSystem(scene, camera, canvas, hotspotsLayer, handleSelectItem);
 
-  // ==================== APPLY STATE TO 3D SCENE ====================
   const syncSceneState = () => {
     architecture.updateMode(state.isAfter);
     architecture.setAccentColor(state.accentHex);
@@ -128,15 +137,12 @@ function bootstrap() {
 
     lighting.updateTime(state.isEvening, state.isAfter);
 
-    // Adjust PBR environment intensity, exposure, and Bloom strength for Day vs Evening mood
     scene.environmentIntensity = state.isEvening ? 0.16 : 0.34;
-    renderer.toneMappingExposure = state.isEvening ? 0.95 : 0.9;
-    bloomPass.strength = state.isEvening ? 0.28 : 0.08;
-    bloomPass.threshold = state.isEvening ? 0.94 : 1.18;
+    renderer.toneMappingExposure = state.isEvening ? 0.98 : 0.94;
     renderer.shadowMap.needsUpdate = true;
+    requestRender(4);
   };
 
-  // ==================== RESIZE HANDLER ====================
   const handleResize = () => {
     const w = viewport.clientWidth;
     const h = viewport.clientHeight;
@@ -144,12 +150,10 @@ function bootstrap() {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    composer.setSize(w, h);
-    bloomPass.setSize(w, h);
+    requestRender(4);
   };
   window.addEventListener('resize', handleResize);
 
-  // ==================== WIRE UP SIDEBAR UI ====================
   ui = initUI(state, {
     onModeChange(isAfter) {
       state.isAfter = isAfter;
@@ -164,10 +168,10 @@ function bootstrap() {
     onAccentChange(hex) {
       state.accentHex = hex;
       architecture.setAccentColor(hex);
+      requestRender(3);
     },
     onArchChange(archMode) {
       state.archMode = archMode;
-      // If user clicks arch option while viewing Before mode, smoothly switch to After so they see it immediately
       if (!state.isAfter) {
         state.isAfter = true;
       }
@@ -180,6 +184,7 @@ function bootstrap() {
     },
     onCameraPreset(camKey) {
       cameraCtrl.goToPreset(camKey);
+      requestRender(12);
     },
     onSelectItem(itemId, flyCamera) {
       handleSelectItem(itemId, flyCamera);
@@ -188,37 +193,46 @@ function bootstrap() {
       state.selectedItemId = null;
       interaction.setSelected(null);
       ui.hideItemCard();
+      requestRender(2);
     },
     onToggleHotspots(visible) {
       interaction.setHotspotsVisible(visible);
+      requestRender(2);
     },
     onToggleWalkMode(enabled) {
       cameraCtrl.setWalkMode(enabled);
+      requestRender(6);
     },
     onResize: handleResize,
   });
 
-  // Initial sync
-  syncSceneState();
+  function renderLoop(now) {
+    rafId = null;
+    const dt = Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
+    lastTime = now;
 
-  // Hide loading overlay once scene is initialized
+    const moving = cameraCtrl.update(dt);
+    renderer.render(scene, camera);
+    interaction.updateHotspots();
+
+    if (moving) {
+      idleFramesLeft = 4;
+    } else if (idleFramesLeft > 0) {
+      idleFramesLeft--;
+    }
+
+    if (moving || idleFramesLeft > 0) {
+      rafId = requestAnimationFrame(renderLoop);
+    }
+  }
+
+  // Initial sync & single crisp boot render
+  syncSceneState();
+  requestRender(4);
+
   requestAnimationFrame(() => {
     loadingOverlay.classList.add('is-done');
   });
-
-  // ==================== RENDER LOOP ====================
-  let lastTime = performance.now();
-
-  const animate = (now) => {
-    requestAnimationFrame(animate);
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
-    lastTime = now;
-    cameraCtrl.update(dt);
-    composer.render();
-    interaction.updateHotspots();
-  };
-
-  requestAnimationFrame(animate);
 }
 
 bootstrap();

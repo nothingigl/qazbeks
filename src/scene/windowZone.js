@@ -172,26 +172,23 @@ export function buildWindowZone(scene, mats) {
     [1.82, 3.45],
   ];
 
-  const plasticColors = ['#eb3b28', '#f5c018', '#f06e1e', '#d62851'];
+  const plasticMats = [mats.propRed, mats.propYellow, mats.propOrange, mats.propRed];
   vasePositions.forEach(([vx, vz], idx) => {
     // BEFORE: bright orange/red/yellow autumn plastic flowers in tiny burlap-wrapped base
     const bGroup = new THREE.Group();
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.075, 12), mats.burlapMessy);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.075, 10), mats.burlapMessy);
     base.position.y = 0.038;
     bGroup.add(base);
-    for (let f = 0; f < 6; f++) {
-      const a = (f / 6) * Math.PI * 2;
-      const stem = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.003, 0.004, 0.16, 6),
-        new THREE.MeshStandardMaterial({ color: '#3b8c26', roughness: 0.35 })
-      );
+    for (let f = 0; f < 5; f++) {
+      const a = (f / 5) * Math.PI * 2;
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.004, 0.16, 5), mats.propGreen);
       stem.position.set(Math.cos(a) * 0.028, 0.13, Math.sin(a) * 0.028);
       stem.rotation.set(Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35);
       bGroup.add(stem);
 
       const petal = new THREE.Mesh(
-        new THREE.ConeGeometry(0.028, 0.075, 6),
-        new THREE.MeshStandardMaterial({ color: plasticColors[(f + idx) % plasticColors.length], roughness: 0.3 })
+        new THREE.ConeGeometry(0.028, 0.075, 5),
+        plasticMats[(f + idx) % plasticMats.length]
       );
       petal.position.set(Math.cos(a) * 0.055, 0.21 + (f % 2) * 0.03, Math.sin(a) * 0.055);
       petal.rotation.set(Math.sin(a) * 0.3, a, -Math.cos(a) * 0.3);
@@ -203,23 +200,20 @@ export function buildWindowZone(scene, mats) {
 
     // AFTER: minimalist matte white fluted ceramic vase + dried pampas & botanicals
     const aGroup = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.052, 0.19, 16), mats.matteWhiteCeramic);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.052, 0.19, 12), mats.matteWhiteCeramic);
     body.position.y = 0.095;
     aGroup.add(body);
-    for (let s = 0; s < 6; s++) {
-      const a = (s / 6) * Math.PI * 2 + idx;
+    for (let s = 0; s < 5; s++) {
+      const a = (s / 5) * Math.PI * 2 + idx;
       const h = 0.2 + (s % 3) * 0.05;
-      const stalk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0022, 0.0026, h, 6),
-        new THREE.MeshStandardMaterial({ color: '#9c8667', roughness: 0.9 })
-      );
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0026, h, 5), mats.darkOakWood);
       stalk.position.set(Math.cos(a) * 0.02, 0.19 + h / 2, Math.sin(a) * 0.02);
       stalk.rotation.set(Math.sin(a) * 0.16, 0, -Math.cos(a) * 0.16);
       aGroup.add(stalk);
 
       const plume = new THREE.Mesh(
-        new THREE.ConeGeometry(0.015, 0.095, 7),
-        s % 2 === 0 ? mats.driedGrass : new THREE.MeshStandardMaterial({ color: '#e4d8c5', roughness: 0.96 })
+        new THREE.ConeGeometry(0.015, 0.095, 6),
+        s % 2 === 0 ? mats.driedGrass : mats.driedGrassLight
       );
       plume.position.set(Math.cos(a) * 0.04, 0.2 + h * 0.88, Math.sin(a) * 0.04);
       plume.rotation.set(Math.sin(a) * 0.18, 0, -Math.cos(a) * 0.18);

@@ -36,6 +36,23 @@ export function createInteractionSystem(scene, camera, canvas, hotspotsLayer, on
     });
   });
 
+  // Cache interactive meshes once so raycasting never traverses the entire scene graph
+  const interactiveMeshes = [];
+  scene.traverse((obj) => {
+    if (obj.isMesh && obj.userData && obj.userData.redesignId) {
+      interactiveMeshes.push(obj);
+    }
+  });
+
+  const isChainVisible = (obj) => {
+    let cur = obj;
+    while (cur) {
+      if (!cur.visible) return false;
+      cur = cur.parent;
+    }
+    return true;
+  };
+
   const getPointerNDC = (event) => {
     const rect = canvas.getBoundingClientRect();
     pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
@@ -45,28 +62,11 @@ export function createInteractionSystem(scene, camera, canvas, hotspotsLayer, on
   const pickRedesignId = (event) => {
     getPointerNDC(event);
     raycaster.setFromCamera(pointer, camera);
-    const hits = raycaster.intersectObjects(scene.children, true);
+    const hits = raycaster.intersectObjects(interactiveMeshes, false);
     for (let i = 0; i < hits.length; i++) {
       const obj = hits[i].object;
-      if (!obj.visible) continue;
-      // Verify all ancestors are visible
-      let ancestor = obj.parent;
-      let allVisible = true;
-      while (ancestor) {
-        if (!ancestor.visible) {
-          allVisible = false;
-          break;
-        }
-        ancestor = ancestor.parent;
-      }
-      if (!allVisible) continue;
-
-      if (obj.userData && obj.userData.redesignId) {
+      if (isChainVisible(obj)) {
         return obj.userData.redesignId;
-      }
-      // Stop on opaque structural blockers (like floor/bar) so we don't click through solid furniture
-      if (obj.isMesh && obj.material && !obj.material.transparent) {
-        return null;
       }
     }
     return null;
